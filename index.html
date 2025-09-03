@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>بازی XO (دوز) — انسان مقابل کامپیوتر</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121933;
+      --accent: #7c91ff;
+      --x: #e2e8f0;
+      --o: #7dd3fc;
+      --win: #34d399;
+      --danger: #f87171;
+    }
+    html, body { height: 100%; }
+    body {
+      margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Noto Naskh Arabic", "Vazirmatn", Arial;
+      background: radial-gradient(1200px 800px at 50% -10%, #1b2450, var(--bg));
+      color: #e5e7eb; display: grid; place-items: center; padding: 24px;
+    }
+    .app {
+      width: min(96vw, 520px);
+      background: linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02));
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      padding: 20px 20px 28px;
+    }
+    .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+    .controls { display: flex; align-items: center; gap: 10px; }
+    button {
+      background: var(--accent); color: #0b1020; border: 0; border-radius: 12px;
+      padding: 10px 14px; font-weight: 700; cursor: pointer; transition: transform .1s ease, opacity .2s;
+    }
+    button:hover { transform: translateY(-1px); }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+
+    .board {
+      margin: 18px auto 8px; width: 330px; max-width: 88vw;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+    }
+    .cell {
+      aspect-ratio: 1/1; border-radius: 16px; display: grid; place-items: center; font-size: clamp(36px, 11vw, 62px);
+      background: var(--panel); border: 1px solid rgba(255,255,255,0.08);
+      cursor: pointer; user-select: none; transition: transform .05s ease, box-shadow .2s ease, background .3s ease;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.25) inset;
+    }
+    .cell:hover { transform: translateY(-1px); }
+    .cell.X { color: var(--x); }
+    .cell.O { color: var(--o); }
+    .cell.win { background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.6); box-shadow: 0 0 0 2px rgba(52, 211, 153, .25); }
+    .status { text-align: center; margin-top: 8px; font-size: 14px; opacity: .9; min-height: 24px; }
+
+    .footer { display: flex; justify-content: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .pill { font-size: 12px; opacity: .8; border: 1px solid rgba(255,255,255,0.12); padding: 6px 10px; border-radius: 999px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app" aria-label="بازی XO">
+    <div class="header">
+      <h1>بازی XO (دوز) — انسان مقابل کامپیوتر</h1>
+      <div class="controls">
+        <button id="resetBtn" aria-label="شروع دوباره">شروع دوباره</button>
+      </div>
+    </div>
+
+    <div id="board" class="board" role="grid" aria-label="صفحه بازی ۳ در ۳">
+      <!-- سلول‌ها در اسکریپت ساخته می‌شوند -->
+    </div>
+
+    <div id="status" class="status" aria-live="polite">نوبت شماست — با «X» بازی می‌کنید.</div>
+
+    <div class="footer">
+      <span class="pill">انسان: X</span>
+      <span class="pill">کامپیوتر: O</span>
+      <span class="pill">مرحله: ساده (حرکت تصادفی)</span>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    const PLAYER = "X";       // انسان
+    const AI = "O";           // کامپیوتر
+    const WIN_COMBOS = [
+      [0,1,2],[3,4,5],[6,7,8], // سطرها
+      [0,3,6],[1,4,7],[2,5,8], // ستون‌ها
+      [0,4,8],[2,4,6]          // قطرها
+    ];
+
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+    const resetBtn = document.getElementById("resetBtn");
+
+    let board, gameOver;
+
+    function init() {
+      board = Array(9).fill("");
+      gameOver = false;
+      boardEl.innerHTML = "";
+      for (let i = 0; i < 9; i++) {
+        const cell = document.createElement("button");
+        cell.className = "cell";
+        cell.setAttribute("aria-label", `خانه ${i+1}`);
+        cell.dataset.index = i;
+        cell.addEventListener("click", onHumanMove, { once: true });
+        boardEl.appendChild(cell);
+      }
+      setStatus("نوبت شماست — با «X» بازی می‌کنید.");
+    }
+
+    function setStatus(text) { statusEl.textContent = text; }
+
+    function onHumanMove(e) {
+      if (gameOver) return;
+      const idx = Number(e.currentTarget.dataset.index);
+      if (board[idx]) return; // پر
+      placeMove(idx, PLAYER);
+
+      const w1 = getWinner(board);
+      if (w1) return endGame(w1);
+
+      // حرکت کامپیوتر با تاخیر کوتاه برای حس طبیعی‌تر
+      setStatus("نوبت کامپیوتر…");
+      setTimeout(() => {
+        aiMoveRandom();
+        const w2 = getWinner(board);
+        if (w2) return endGame(w2);
+        setStatus("دوباره نوبت شماست.");
+      }, 420);
+    }
+
+    function placeMove(index, symbol) {
+      board[index] = symbol;
+      const cell = boardEl.children[index];
+      cell.textContent = symbol;
+      cell.classList.add(symbol);
+      cell.disabled = true;
+    }
+
+    function getWinner(b) {
+      // بررسی برد
+      for (const combo of WIN_COMBOS) {
+        const [a,b1,c] = combo;
+        if (b[a] && b[a] === b[b1] && b[a] === b[c]) {
+          highlight(combo);
+          return { type: "win", player: b[a], combo };
+        }
+      }
+      // بررسی مساوی
+      if (b.every(v => v)) return { type: "draw" };
+      return null;
+    }
+
+    function highlight(combo) {
+      combo.forEach(i => boardEl.children[i].classList.add("win"));
+    }
+
+    function endGame(result) {
+      gameOver = true;
+      // قفل کردن بقیه خانه‌ها
+      [...boardEl.children].forEach(c => c.disabled = true);
+      if (result.type === "draw") {
+        setStatus("بازی مساوی شد! 🎯");
+      } else {
+        const who = result.player === PLAYER ? "بردید" : "کامپیوتر برد";
+        setStatus(`اتمام بازی — ${who} ${result.player === PLAYER ? "🎉" : "🤖"}`);
+      }
+    }
+
+    function aiMoveRandom() {
+      const empty = board.map((v,i)=> v?null:i).filter(v=>v!==null);
+      if (!empty.length) return;
+      const pick = empty[Math.floor(Math.random() * empty.length)];
+      placeMove(pick, AI);
+    }
+
+    resetBtn.addEventListener("click", init);
+    init();
+  </script>
+</body>
+</html>
